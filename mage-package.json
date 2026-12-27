@@ -1,0 +1,10 @@
+{
+  "version": 1,
+  "executable": "qwen3-vl",
+  "operations": {
+    "qwen3-vl.review": {
+      "args": ["--reference", "@reference.png", "--candidate", "@candidate.png", "--task", "$task"],
+      "params": {"task": "string"}
+    }
+  }
+}

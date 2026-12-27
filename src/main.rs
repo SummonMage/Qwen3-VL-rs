@@ -4,9 +4,8 @@ use std::path::{Path, PathBuf};
 use anyhow::{Context, Result, ensure};
 use clap::{Parser, ValueEnum};
 use image::{DynamicImage, ImageFormat, ImageReader, imageops::FilterType};
-use mistralrs::{
-    Constraint, IsqType, ModelDType, MultimodalLoaderType, MultimodalModelBuilder, RequestBuilder,
-    TextMessageRole, TokenSource,
+use mage_inference_multimodal::{
+    Constraint, MultimodalLoaderType, MultimodalSession, RequestBuilder, TextMessageRole,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::json;
@@ -143,18 +142,11 @@ async fn main() -> Result<()> {
     let reference = read_png(&args.reference).context("invalid reference PNG")?;
     let candidate = read_png(&args.candidate).context("invalid candidate PNG")?;
 
-    let model = MultimodalModelBuilder::new(weights.to_str().context("non-UTF-8 weights path")?)
-        .with_loader_type(MultimodalLoaderType::Qwen3VL)
-        .with_token_source(TokenSource::None)
-        .with_force_cpu()
-        .with_dtype(ModelDType::F32)
-        .with_isq(IsqType::Q4K)
-        .with_max_num_seqs(1)
-        .build()
+    let model = MultimodalSession::load(&weights, MultimodalLoaderType::Qwen3VL)
         .await
         .context("loading local Qwen3-VL with Q4K")?;
     let response = model
-        .send_chat_request(request(args.task, reference, candidate))
+        .execute(request(args.task, reference, candidate))
         .await
         .context("comparing renders")?;
     let content = response
@@ -170,7 +162,7 @@ async fn main() -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use mistralrs::RequestLike;
+    use mage_inference_multimodal::RequestLike;
 
     #[test]
     fn both_images_go_into_one_constrained_request_in_order() {
