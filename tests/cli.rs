@@ -31,7 +31,7 @@ fn missing_weights_do_not_emit_feedback() {
 }
 
 #[test]
-#[ignore = "requires a local QWEN3_VL_WEIGHTS directory; performs real CPU inference"]
+#[ignore = "requires a local QWEN3_VL_WEIGHTS directory; performs real inference"]
 fn compare_synthetic_renders() {
     let weights = std::env::var_os("QWEN3_VL_WEIGHTS").expect("set QWEN3_VL_WEIGHTS");
     let dir = tempfile::tempdir().unwrap();
@@ -68,6 +68,16 @@ fn compare_synthetic_renders() {
         );
         let json: serde_json::Value = serde_json::from_slice(&output.stdout)
             .unwrap_or_else(|err| panic!("{err}: {}", String::from_utf8_lossy(&output.stdout)));
+        if std::env::var("MAGE_BACKEND").as_deref() == Ok("vulkan")
+            && std::env::var("MAGE_TRACE").as_deref() == Ok("1")
+        {
+            let stderr = String::from_utf8_lossy(&output.stderr);
+            let mut transfers = stderr.lines().filter(|s| s.starts_with("MAGE_TRANSFER "));
+            let count = transfers.clone().count();
+            assert!(count > 0, "no Vulkan transfers");
+            assert!(transfers.all(|s| s.ends_with(" 0")), "CPU fallback");
+            eprintln!("{task}: {count} Vulkan transfers");
+        }
         eprintln!("{task}: {json}");
         assert_eq!(json.as_object().unwrap().len(), 3);
         assert!(json["accepted"].is_boolean());

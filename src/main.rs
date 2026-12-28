@@ -10,6 +10,9 @@ use mage_inference_multimodal::{
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 
+#[cfg(feature = "vulkan")]
+mod native;
+
 #[derive(Clone, Copy, ValueEnum)]
 enum Task {
     Geometry,
@@ -112,9 +115,9 @@ fn read_png(path: &Path) -> Result<DynamicImage> {
     })
 }
 
-fn request(task: Task, reference: DynamicImage, candidate: DynamicImage) -> RequestBuilder {
+fn schema() -> serde_json::Value {
     // Bound the free-text field so a verbose answer can still close the JSON object.
-    let schema = json!({
+    json!({
         "type": "object",
         "properties": {
             "accepted": {"type": "boolean"},
@@ -123,14 +126,17 @@ fn request(task: Task, reference: DynamicImage, candidate: DynamicImage) -> Requ
         },
         "required": ["accepted", "score", "reason"],
         "additionalProperties": false
-    });
+    })
+}
+
+fn request(task: Task, reference: DynamicImage, candidate: DynamicImage) -> RequestBuilder {
     RequestBuilder::new()
         .add_image_message(
             TextMessageRole::User,
             task.prompt(),
             vec![reference, candidate],
         )
-        .set_constraint(Constraint::JsonSchema(schema))
+        .set_constraint(Constraint::JsonSchema(schema()))
         .set_deterministic_sampler()
         .set_sampler_max_len(128)
 }
@@ -141,6 +147,23 @@ async fn main() -> Result<()> {
     let weights = local_checkpoint(&args.weights)?;
     let reference = read_png(&args.reference).context("invalid reference PNG")?;
     let candidate = read_png(&args.candidate).context("invalid candidate PNG")?;
+
+    #[cfg(feature = "vulkan")]
+    if mage_inference::runtime::Session::current()
+        .map_err(anyhow::Error::msg)?
+        .backend()
+        == "vulkan"
+        || std::env::var("MAGE_BACKEND").as_deref() == Ok("vulkan")
+    {
+        let feedback = native::compare(&weights, args.task, [reference, candidate])?;
+        println!("{}", serde_json::to_string(&feedback)?);
+        return Ok(());
+    }
+    #[cfg(not(feature = "vulkan"))]
+    ensure!(
+        std::env::var("MAGE_BACKEND").as_deref() != Ok("vulkan"),
+        "Vulkan requires --features vulkan"
+    );
 
     let model = MultimodalSession::load(&weights, MultimodalLoaderType::Qwen3VL)
         .await

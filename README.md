@@ -1,7 +1,7 @@
 # qwen3-vl
 
 Local reference-versus-render feedback from a dense Qwen3-VL-Instruct checkpoint. One native Rust
-process runs the vision encoder and language model on CPU using mistralrs. No Python, server, or
+process runs on CPU using mistralrs or on Vulkan using MAGE. No Python, server, or
 remote model ID is needed.
 
 ```sh
@@ -27,11 +27,22 @@ checkpoint, or a repository name. Keep `config.json`, `tokenizer.json`, `tokeniz
 `preprocessor_config.json`, the supplied chat template and generation config, and either
 `model.safetensors` or the index and all safetensors shards together.
 
-At each startup, mistralrs applies Q4K (4-bit) in-situ quantization to eligible language-model
+On CPU, mistralrs applies Q4K (4-bit) in-situ quantization to eligible language-model
 linear layers. The vision tower, embeddings, and other non-quantized tensors use F32. Allow time
 and memory for loading and conversion; this is not a 4-bit on-disk checkpoint. Even a 256×256
 pair can take several minutes in a debug build. For repeated use, prefer
 `cargo build --release --locked` and the binary under `target/release/`.
+
+## Vulkan
+
+Build with `cargo build --release --locked --features vulkan`. Set `MAGE_BACKEND=vulkan`
+and a positive `ARCANA_VRAM_GIB` lease when invoking the same CLI. `MAGE_BACKEND=cpu`
+keeps the original mistral.rs path. A Vulkan request fails rather than silently falling back.
+
+The native path targets the dense Qwen3-VL-2B-Instruct checkpoint. It uses MAGE Candle09
+projections and attention for the vision tower and cached text decoder. F32 weights and
+intermediate tensors live in host memory; allow more RAM than for CPU Q4K. Token selection
+is greedy under the same feedback JSON schema as the CPU worker.
 
 ## Tests
 
@@ -39,8 +50,11 @@ pair can take several minutes in a debug build. For repeated use, prefer
 cargo test --locked
 QWEN3_VL_WEIGHTS="$HOME/models/vision/Qwen3-VL-2B-Instruct" \
   cargo test --locked --test cli -- --ignored --nocapture
+MAGE_BACKEND=vulkan ARCANA_VRAM_GIB=4 MAGE_TRACE=1 \
+  QWEN3_VL_WEIGHTS="$HOME/models/vision/Qwen3-VL-2B-Instruct" \
+  cargo test --locked --features vulkan --test cli -- --ignored --nocapture
 ```
 
-The second command runs real CPU inference twice on a generated red circle and blue rectangle,
-once per task. It checks the stdout contract, not specific model opinions. Keep `Cargo.lock`:
+Both checkpoint tests run inference twice on a generated red circle and blue rectangle,
+once per task. They check the stdout contract, not specific model opinions. Keep `Cargo.lock`:
 the tokenizer bridge and llguidance versions must be compatible with mistralrs.
